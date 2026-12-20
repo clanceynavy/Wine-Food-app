@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Shared list</title>
+<style>
+:root{--accent:#8c2f42;--bg:#f7f4f0;--surface:#fff;--text:#231c19;--muted:#7a6d66;--line:rgba(40,25,20,.1)}
+@media (prefers-color-scheme:dark){:root{--bg:#121012;--surface:#1e1a1d;--text:#f3ece8;--muted:#a39893;--line:rgba(255,240,235,.1)}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{padding:28px 18px 18px;background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 55%,#000));color:#fff}
+header small{opacity:.8;letter-spacing:.06em;text-transform:uppercase;font-size:.72rem;font-weight:600}
+header h1{margin:4px 0 0;font:700 1.7rem/1.2 Georgia,serif}
+header p{margin:6px 0 0;opacity:.85;font-size:.85rem}
+main{max-width:720px;margin:0 auto;padding:16px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.th{width:48px;height:48px;border-radius:10px;object-fit:cover;background:var(--line);flex:none}
+.cb{width:22px;height:22px;border-radius:6px;border:2px solid var(--line);flex:none;display:grid;place-items:center;font-size:14px;color:#fff}
+.done .cb{background:var(--accent);border-color:var(--accent)}
+.done .t{text-decoration:line-through;color:var(--muted)}
+.t{font-weight:600}
+.s{color:var(--muted);font-size:.84rem}
+.q{margin-left:auto;font-weight:650;white-space:nowrap}
+.msg{text-align:center;color:var(--muted);padding:40px 10px}
+footer{text-align:center;color:var(--muted);font-size:.78rem;padding:18px}
+</style>
+</head>
+<body>
+<header><small id="app">Shared list</small><h1 id="name">Loading…</h1><p id="upd"></p></header>
+<main><div id="out" class="msg">Loading…</div></main>
+<footer>Read-only view. It updates when the owner changes the list.</footer>
+<script src="config.js"></script>
+<script>
+'use strict';
+const CFG = window.APP_CONFIG || {};
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const out = document.getElementById('out');
+function fail(m) { document.getElementById('name').textContent = 'List unavailable'; out.className = 'msg'; out.textContent = m; }
+function draw(d) {
+  if (!d || !Array.isArray(d.entries)) return fail('This link does not contain a list.');
+  if (/^#[0-9a-f]{6}$/i.test(d.accent || '')) document.documentElement.style.setProperty('--accent', d.accent);
+  document.title = d.name || 'Shared list';
+  document.getElementById('name').textContent = d.name || 'Shared list';
+  document.getElementById('app').textContent = d.app || 'Shared list';
+  document.getElementById('upd').textContent = d.updated ? 'Updated ' + new Date(d.updated).toLocaleString() : '';
+  if (!d.entries.length) { out.className = 'msg'; out.textContent = 'This list is empty.'; return; }
+  out.className = 'card';
+  out.innerHTML = d.entries.map(e => {
+    let img = '';
+    if (e.t && CFG.apiKey && /^[\w-]+$/.test(e.t)) img = `<img class="th" alt="" loading="lazy" referrerpolicy="no-referrer" src="https://www.googleapis.com/drive/v3/files/${e.t}?alt=media&key=${encodeURIComponent(CFG.apiKey)}">`;
+    else if (typeof e.url === 'string' && /^https:\/\//i.test(e.url)) img = `<img class="th" alt="" loading="lazy" referrerpolicy="no-referrer" src="${esc(e.url)}">`;
+    const q = e.qty !== '' && e.qty != null ? `${esc(e.qty)}${e.unit && e.unit !== 'ea' ? ' ' + esc(e.unit) : ''}` : '';
+    return `<div class="row ${e.done ? 'done' : ''}"><span class="cb">${e.done ? '✓' : ''}</span>${img}<div style="min-width:0"><div class="t">${esc(e.text)}</div>${e.sub ? `<div class="s">${esc(e.sub)}</div>` : ''}</div><span class="q">${q ? '× ' + q : ''}</span></div>`;
+  }).join('');
+}
+async function fromHash(h) {
+  const pre = h[0], b64 = h.slice(1).replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(b64 + '==='.slice((b64.length + 3) % 4)); const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+  let text;
+  if (pre === 'z') { const ds = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')); text = await new Response(ds).text(); }
+  else text = new TextDecoder().decode(bytes);
+  return JSON.parse(text);
+}
+async function load() {
+  const p = new URLSearchParams(location.search), f = p.get('f');
+  const hs = new URLSearchParams(location.hash.slice(1)).get('s');
+  try {
+    if (hs) { draw(await fromHash(hs)); document.querySelector('footer').textContent = 'Read-only snapshot taken when the link was shared.'; return; }
+    if (!f || !/^[\w-]+$/.test(f)) return fail('Missing list reference.');
+    if (!CFG.apiKey) return fail('This site is missing its API key.');
+    const r = await fetch(`https://www.googleapis.com/drive/v3/files/${f}?alt=media&key=${encodeURIComponent(CFG.apiKey)}`, { cache: 'no-store' });
+    if (r.status === 404 || r.status === 403) return fail('This list is no longer shared.');
+    if (!r.ok) return fail('Could not load the list (' + r.status + ').');
+    draw(await r.json());
+    setTimeout(load, 60000);
+  } catch (e) { fail('Could not read this link.'); }
+}
+load();
+</script>
+</body>
+</html>
